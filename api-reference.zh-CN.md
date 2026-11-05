@@ -1,6 +1,6 @@
 # COROS开放平台接口文档 V2.1.1
 
-文档版本：V2.1.1 · 文档整理日期：2026-10-26
+文档版本：V2.1.1 · 文档整理日期：2026-11-05
 
 [文档首页](README.zh.md) · [English](api-reference.md)
 
@@ -27,6 +27,7 @@
   - [4.1 获取用户信息](#section-4-1)
   - [4.2 获取运动记录(按指定日期区间)](#section-4-2)
   - [4.3 获取用户日常数据](#section-4-3)
+    - [睡眠详情字段](#sleep-details)
 - [5. 运动数据和日常数据推送](#section-5)
   - [5.1 介绍](#section-5-1)
   - [5.2 第三方需要提供的信息](#section-5-2)
@@ -121,6 +122,7 @@ accessToken 默认有效期为 30 天，可按[刷新授权](#section-3-3)延长
 | V2.0.10 | 2026年03月04日 | A |  | 新增：5.5日常数据推送 |
 | V2.1.1 | 2026年05月23日 | A |  | 新增：6.3 接收第三方平台的训练课程 |
 | V2.1.1（文档整理） | 2026年10月26日 | M | | 修复示例、链接与中英文差异，补充快速开始、下载说明及常见问题；不涉及接口行为变更 |
+| V2.1.1（文档补充） | 2026年11月05日 | A | | 补充日常查询及推送的睡眠详情字段、平台权限、单位、缺失值规则和示例 |
 
 （A-添加，M-修改，D-删除）
 
@@ -661,55 +663,166 @@ curl --location --request GET 'https://open.coros.com/coros/bindState?token={acc
 | --- hr | 32位int | 平均心率 |  |
 | -- ppgHrv | 32位int | hrv评估平均值 | Overnight HRV |
 | -- sleepAvgHr | 32位int | 睡眠平均心率 |  |
+| -- sleepDuration | 32位 int | 当天主睡眠和全部小睡的有效睡眠总时长，不含清醒 | 单位：分钟；需开通睡眠详情权限 |
+| -- mainSleep | Object | 主睡眠详情 | 可选；结构见[睡眠详情](#sleep-details) |
+| -- napList | List | 每一段小睡的详情 | 元素结构见[睡眠详情](#sleep-details) |
+
+<a id="sleep-details"></a>
+
+#### 睡眠详情
+
+平台需向 COROS 单独申请并开通睡眠详情权限。未开通此权限的平台，在日常查询和日常推送中均不会收到新增的 `sleepDuration`、`mainSleep` 和 `napList` 字段；原有 `sleepStartTime`、`sleepEndTime` 字段继续沿用。
+
+每日 `sleepDuration` 是主睡眠和全部小睡的有效睡眠总时长，不含清醒，单位为分钟。`mainSleep` 表示主睡眠，`napList` 包含每一段小睡；两者共用下表结构。没有主睡眠时，`mainSleep` 可省略或为空；没有小睡时，`napList` 为空列表。
+
+主睡眠和小睡均按实际可用数据返回统计和分期。时长、比例等统计缺失或无效时，相应字段可省略或为空，不会强制补 `0`；有效的 `0` 会保留。例如 `remTime: 0` 表示有效的 REM 时长为零，缺少 `remTime` 则表示未取得有效统计。未取得分期时，`stages` 为空列表。已开通权限但没有可用睡眠详情时，新增字段也可能省略，不能仅凭字段缺失判断平台权限。
+
+**主睡眠 / 单段小睡字段**
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| startTime | String | 本段入睡时间，格式 `yyyy-MM-dd HH:mm:ss`，使用记录对应的本地时间 |
+| endTime | String | 本段起床时间，格式 `yyyy-MM-dd HH:mm:ss`，使用记录对应的本地时间 |
+| sleepDuration | 32位 int | 本段有效睡眠时长，单位：分钟，不含清醒 |
+| awakeTime | 32位 int | 清醒时长，单位：分钟 |
+| deepTime | 32位 int | 深睡眠时长，单位：分钟 |
+| lightTime | 32位 int | 浅睡眠时长，单位：分钟 |
+| remTime | 32位 int | 快速眼动（REM）时长，单位：分钟 |
+| awakeRatio | 32位 int | 清醒占比，整数百分比，范围 `0`–`100` |
+| deepRatio | 32位 int | 深睡眠占比，整数百分比，范围 `0`–`100` |
+| lightRatio | 32位 int | 浅睡眠占比，整数百分比，范围 `0`–`100` |
+| remRatio | 32位 int | 快速眼动（REM）占比，整数百分比，范围 `0`–`100` |
+| stages | List | 按开始时间升序排列的详细分期，可用于绘制睡眠分期图；元素结构见下表 |
+
+比例 `25` 表示 `25%`，不是 `0.25`。比例按可用统计返回；受取整、缺失统计或其他分期影响，不应要求四项比例始终相加等于 `100`。
+
+**`stages` 元素字段**
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| startTimestamp | 64位 int | 本分期开始的 Unix 时间戳，单位：秒 |
+| duration | 32位 int | 本分期持续时间，单位：秒；分期区间为 `[startTimestamp, startTimestamp + duration)` |
+| type | 32位 int | 分期类型，见下表 |
+
+注意：分期的 `duration` 使用秒，睡眠汇总和单段统计时长使用分钟。`startTime`、`endTime` 为不含时区偏移的本地时间字符串，`startTimestamp` 为 Unix 时间戳。
+
+| type | 分期 |
+| :--- | :--- |
+| 0 | 清醒 |
+| 1 | 浅睡眠 |
+| 2 | 深睡眠 |
+| 3 | 快速眼动（REM） |
+| 4 | 摘下 |
+| 5 | 活动 |
+| 6 | 模糊分期 |
+
+保留 `4`–`6` 的原始含义，绘图时应单独处理，不应将其直接归为浅睡眠、深睡眠或 REM。
 
 返回结果示例：
 
+以下为虚构示例，时间字符串均采用 UTC+08:00。第一天含主睡眠和两段小睡，第二段小睡的 REM 统计为有效的 `0`；第二天仅有小睡，未取得八项分期统计和分期明细，因此省略统计字段并返回空 `stages`。
+
 ```json
 {
-    "data":{
-        "dailyList":[
-            {
-                "happenDay":20200615,
-                "sleepStartTime":"2020-06-14 22:00:01",
-                "sleepEndTime":"2020-06-15 08:00:01",
-                "calorie":9553,
-                "step":52,
-                "rhr":56,
-                "hrvList":[
-                    {
-                        "hrv":25,
-                        "hr":60,
-                        "timestamp":1592098222
-                    },
-                    {
-                        "hrv":30,
-                        "timestamp":1592101822
-                    }
-                ],
-                "ppgHrv": 50,
-                "sleepAvgHr": 70
-            },
-            {
-                "happenDay":20200616,
-                "sleepStartTime":"2020-06-15 22:00:01",
-                "sleepEndTime":"2020-06-18 08:00:01",
-                "calorie":9553,
-                "step":52,
-                "rhr":56,
-                "hrvList":[
-                    {
-                        "hrv":21,
-                        "hr":68,
-                        "timestamp":1592247630
-                    }
-                ],
-                "ppgHrv": 50,
-                "sleepAvgHr": 76
-            }
+  "data": {
+    "dailyList": [
+      {
+        "happenDay": 20261103,
+        "sleepStartTime": "2026-11-02 22:00:00",
+        "sleepEndTime": "2026-11-03 06:00:00",
+        "calorie": 9553,
+        "step": 5200,
+        "rhr": 56,
+        "hrvList": [
+          {
+            "hrv": 25,
+            "hr": 60,
+            "timestamp": 1793628000
+          }
+        ],
+        "ppgHrv": 50,
+        "sleepAvgHr": 60,
+        "sleepDuration": 512,
+        "mainSleep": {
+          "startTime": "2026-11-02 22:00:00",
+          "endTime": "2026-11-03 06:00:00",
+          "sleepDuration": 456,
+          "awakeTime": 24,
+          "deepTime": 96,
+          "lightTime": 240,
+          "remTime": 120,
+          "awakeRatio": 5,
+          "deepRatio": 20,
+          "lightRatio": 50,
+          "remRatio": 25,
+          "stages": [
+            {"startTimestamp": 1793628000, "duration": 3600, "type": 1},
+            {"startTimestamp": 1793631600, "duration": 5760, "type": 2},
+            {"startTimestamp": 1793637360, "duration": 5400, "type": 1},
+            {"startTimestamp": 1793642760, "duration": 3600, "type": 3},
+            {"startTimestamp": 1793646360, "duration": 1440, "type": 0},
+            {"startTimestamp": 1793647800, "duration": 5400, "type": 1},
+            {"startTimestamp": 1793653200, "duration": 3600, "type": 3}
+          ]
+        },
+        "napList": [
+          {
+            "startTime": "2026-11-03 13:00:00",
+            "endTime": "2026-11-03 13:40:00",
+            "sleepDuration": 36,
+            "awakeTime": 4,
+            "deepTime": 8,
+            "lightTime": 20,
+            "remTime": 8,
+            "awakeRatio": 10,
+            "deepRatio": 20,
+            "lightRatio": 50,
+            "remRatio": 20,
+            "stages": [
+              {"startTimestamp": 1793682000, "duration": 600, "type": 1},
+              {"startTimestamp": 1793682600, "duration": 480, "type": 2},
+              {"startTimestamp": 1793683080, "duration": 600, "type": 1},
+              {"startTimestamp": 1793683680, "duration": 480, "type": 3},
+              {"startTimestamp": 1793684160, "duration": 240, "type": 0}
+            ]
+          },
+          {
+            "startTime": "2026-11-03 17:00:00",
+            "endTime": "2026-11-03 17:20:00",
+            "sleepDuration": 20,
+            "awakeTime": 0,
+            "deepTime": 0,
+            "lightTime": 20,
+            "remTime": 0,
+            "awakeRatio": 0,
+            "deepRatio": 0,
+            "lightRatio": 100,
+            "remRatio": 0,
+            "stages": [
+              {"startTimestamp": 1793696400, "duration": 1200, "type": 1}
+            ]
+          }
         ]
-    },
-    "message":"OK",
-    "result":"0000"
+      },
+      {
+        "happenDay": 20261104,
+        "calorie": 9553,
+        "step": 6100,
+        "rhr": 56,
+        "sleepDuration": 25,
+        "napList": [
+          {
+            "startTime": "2026-11-04 13:10:00",
+            "endTime": "2026-11-04 13:40:00",
+            "sleepDuration": 25,
+            "stages": []
+          }
+        ]
+      }
+    ]
+  },
+  "message": "OK",
+  "result": "0000"
 }
 ```
 
@@ -1024,6 +1137,7 @@ http请求方式: POST
 3. 第三方接收到推送请求要校验client和secret
 4. 第三方接收到推送请求要校验签名，signature、nonce、timestamp
 5. 推送用户最近三天的日常数据
+6. 仅向已开通睡眠详情权限的平台推送新增的 `sleepDuration`、`mainSleep` 和 `napList` 字段，原有日常字段继续沿用。
 
 **第三方需要提供的信息**
 
@@ -1063,75 +1177,112 @@ http请求方式: POST
 | --- hr | 32位int | 平均心率 |  |
 | -- ppgHrv | 32位int | hrv评估平均值 | Overnight HRV |
 | -- sleepAvgHr | 32位int | 睡眠平均心率 |  |
+| -- sleepDuration | 32位 int | 当天主睡眠和全部小睡的有效睡眠总时长，不含清醒 | 单位：分钟；需开通睡眠详情权限 |
+| -- mainSleep | Object | 主睡眠详情 | 可选；结构见[睡眠详情](#sleep-details) |
+| -- napList | List | 每一段小睡的详情 | 元素结构见[睡眠详情](#sleep-details) |
 
-返回结果示例：
+睡眠详情与[4.3 睡眠详情](#sleep-details)使用相同结构、单位和缺失值规则。以下推送体与查询示例包含相同的睡眠数据；示例时间均为 UTC+08:00。
+
+推送数据示例：
 
 ```json
-
 {
   "batchDailyList": [
     {
-      "openId": "{open_id_2}",
+      "openId": "{open_id}",
       "dailyList": [
         {
-          "happenDay": 20200615,
-          "sleepStartTime": "2020-06-14 22:00:01",
-          "sleepEndTime": "2020-06-15 08:00:01",
+          "happenDay": 20261103,
+          "sleepStartTime": "2026-11-02 22:00:00",
+          "sleepEndTime": "2026-11-03 06:00:00",
           "calorie": 9553,
-          "step": 52,
+          "step": 5200,
           "rhr": 56,
           "hrvList": [
             {
               "hrv": 25,
               "hr": 60,
-              "timestamp": 1592098222
+              "timestamp": 1793628000
+            }
+          ],
+          "ppgHrv": 50,
+          "sleepAvgHr": 60,
+          "sleepDuration": 512,
+          "mainSleep": {
+            "startTime": "2026-11-02 22:00:00",
+            "endTime": "2026-11-03 06:00:00",
+            "sleepDuration": 456,
+            "awakeTime": 24,
+            "deepTime": 96,
+            "lightTime": 240,
+            "remTime": 120,
+            "awakeRatio": 5,
+            "deepRatio": 20,
+            "lightRatio": 50,
+            "remRatio": 25,
+            "stages": [
+              {"startTimestamp": 1793628000, "duration": 3600, "type": 1},
+              {"startTimestamp": 1793631600, "duration": 5760, "type": 2},
+              {"startTimestamp": 1793637360, "duration": 5400, "type": 1},
+              {"startTimestamp": 1793642760, "duration": 3600, "type": 3},
+              {"startTimestamp": 1793646360, "duration": 1440, "type": 0},
+              {"startTimestamp": 1793647800, "duration": 5400, "type": 1},
+              {"startTimestamp": 1793653200, "duration": 3600, "type": 3}
+            ]
+          },
+          "napList": [
+            {
+              "startTime": "2026-11-03 13:00:00",
+              "endTime": "2026-11-03 13:40:00",
+              "sleepDuration": 36,
+              "awakeTime": 4,
+              "deepTime": 8,
+              "lightTime": 20,
+              "remTime": 8,
+              "awakeRatio": 10,
+              "deepRatio": 20,
+              "lightRatio": 50,
+              "remRatio": 20,
+              "stages": [
+                {"startTimestamp": 1793682000, "duration": 600, "type": 1},
+                {"startTimestamp": 1793682600, "duration": 480, "type": 2},
+                {"startTimestamp": 1793683080, "duration": 600, "type": 1},
+                {"startTimestamp": 1793683680, "duration": 480, "type": 3},
+                {"startTimestamp": 1793684160, "duration": 240, "type": 0}
+              ]
             },
             {
-              "hrv": 30,
-              "timestamp": 1592101822
+              "startTime": "2026-11-03 17:00:00",
+              "endTime": "2026-11-03 17:20:00",
+              "sleepDuration": 20,
+              "awakeTime": 0,
+              "deepTime": 0,
+              "lightTime": 20,
+              "remTime": 0,
+              "awakeRatio": 0,
+              "deepRatio": 0,
+              "lightRatio": 100,
+              "remRatio": 0,
+              "stages": [
+                {"startTimestamp": 1793696400, "duration": 1200, "type": 1}
+              ]
             }
-          ],
-          "ppgHrv": 50,
-          "sleepAvgHr": 70
+          ]
         },
         {
-          "happenDay": 20200616,
-          "sleepStartTime": "2020-06-15 22:00:01",
-          "sleepEndTime": "2020-06-18 08:00:01",
+          "happenDay": 20261104,
           "calorie": 9553,
-          "step": 52,
+          "step": 6100,
           "rhr": 56,
-          "hrvList": [
+          "sleepDuration": 25,
+          "napList": [
             {
-              "hrv": 21,
-              "hr": 68,
-              "timestamp": 1592247630
+              "startTime": "2026-11-04 13:10:00",
+              "endTime": "2026-11-04 13:40:00",
+              "sleepDuration": 25,
+              "stages": []
             }
-          ],
-          "ppgHrv": 50,
-          "sleepAvgHr": 76
-        }
-      ]
-    },
-    {
-      "openId": "{open_id_3}",
-      "dailyList": [
-        {
-          "happenDay": 20200616,
-          "sleepStartTime": "2020-06-15 22:00:01",
-          "sleepEndTime": "2020-06-18 08:00:01",
-          "calorie": 9553,
-          "step": 52,
-          "rhr": 56,
-          "hrvList": [
-            {
-              "hrv": 21,
-              "hr": 68,
-              "timestamp": 1592247630
-            }
-          ],
-          "ppgHrv": 50,
-          "sleepAvgHr": 76
+          ]
         }
       ]
     }

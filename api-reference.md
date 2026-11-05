@@ -1,6 +1,6 @@
 # COROS API Reference V2.1.1
 
-Document version: V2.1.1 · Documentation update: 2026-10-26
+Document version: V2.1.1 · Documentation update: 2026-11-05
 
 [Documentation home](README.md) · [简体中文](api-reference.zh-CN.md)
 
@@ -27,6 +27,7 @@ Values in braces (such as `{open_id}` and `{access_token}`) are placeholders. Re
   - [4.1 Obtaining User Info](#section-4-1)
   - [4.2 Obtaining Workout Records (by specific date range)](#section-4-2)
   - [4.3 Obtaining Daily Data(by specific date range)](#section-4-3)
+    - [Sleep detail fields](#sleep-details)
 - [5. WORKOUT AND DAILY DATA PUSH](#section-5)
   - [5.1 Description](#section-5-1)
   - [5.2 Information Needed From Partners](#section-5-2)
@@ -121,6 +122,7 @@ Entries below are ordered by their recorded dates. Historical version numbers an
 | V2.0.10 | 2026-03-04 | A |  | Added Section 5.5: Daily Data Push |
 | V2.1.1 | 2026-05-23 | A |  | Added Section 6.3: Receiving Training Workouts from the Third-Party Platform |
 | V2.1.1 (documentation) | 2026-10-26 | M | | Corrected examples, links and language differences; added quick start, download guidance and FAQ. No API behavior changes. |
+| V2.1.1 (documentation) | 2026-11-05 | A | | Documented sleep detail fields in daily queries and pushes, platform permission, units, missing values, and examples. |
 
 （A-add，M-modify，D-delete）
 
@@ -718,55 +720,166 @@ Example:
 | --- hr | 32 int type | Mean heart rate |  |
 | -- ppgHrv | 32 int type | Overnight HRV |  |
 | -- sleepAvgHr | 32 int type | Mean sleep heart rate |  |
+| -- sleepDuration | 32-bit int | Total effective sleep duration for the main sleep and all naps that day, excluding awake time | Minutes; requires sleep detail permission |
+| -- mainSleep | Object | Main sleep details | Optional; see [Sleep details](#sleep-details) for the structure |
+| -- napList | List | Details for each nap | See [Sleep details](#sleep-details) for the element structure |
+
+<a id="sleep-details"></a>
+
+##### Sleep details
+
+Platforms must apply to COROS separately to enable sleep detail permission. Platforms without this permission do not receive the new `sleepDuration`, `mainSleep`, or `napList` fields in either daily queries or daily pushes. The existing `sleepStartTime` and `sleepEndTime` fields retain their current behavior.
+
+The daily `sleepDuration` is the total effective sleep duration for the main sleep and all naps, excluding awake time, in minutes. `mainSleep` contains the main sleep, and `napList` contains each nap. Both use the segment structure below. When there is no main sleep, `mainSleep` may be omitted or null. When there are no naps, `napList` is an empty list.
+
+Both main sleep and naps return statistics and stages according to the available data. Missing or invalid statistics, including durations and ratios, may be omitted or null; they are not forced to `0`. A valid `0` is retained. For example, `remTime: 0` means a valid REM duration of zero, whereas an absent `remTime` means no valid statistic is available. When stage data is unavailable, `stages` is an empty list. The new fields may also be omitted when an authorized platform has no available sleep details, so their absence alone does not identify the platform's permission status.
+
+**Main sleep / individual nap fields**
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| startTime | String | Segment sleep onset time, formatted as `yyyy-MM-dd HH:mm:ss`, in the local time associated with the record |
+| endTime | String | Segment wake-up time, formatted as `yyyy-MM-dd HH:mm:ss`, in the local time associated with the record |
+| sleepDuration | 32-bit int | Effective sleep duration for this segment, in minutes, excluding awake time |
+| awakeTime | 32-bit int | Awake duration, in minutes |
+| deepTime | 32-bit int | Deep sleep duration, in minutes |
+| lightTime | 32-bit int | Light sleep duration, in minutes |
+| remTime | 32-bit int | Rapid eye movement (REM) duration, in minutes |
+| awakeRatio | 32-bit int | Awake percentage, an integer from `0` to `100` |
+| deepRatio | 32-bit int | Deep sleep percentage, an integer from `0` to `100` |
+| lightRatio | 32-bit int | Light sleep percentage, an integer from `0` to `100` |
+| remRatio | 32-bit int | Rapid eye movement (REM) percentage, an integer from `0` to `100` |
+| stages | List | Detailed stages in ascending start time order, suitable for a sleep stage chart; see the element structure below |
+
+A ratio of `25` means `25%`, not `0.25`. Ratios reflect the available statistics. Rounding, missing statistics, or other stage types mean the four ratios should not be required to sum to `100`.
+
+**`stages` element fields**
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| startTimestamp | 64-bit int | Unix timestamp when this stage starts, in seconds |
+| duration | 32-bit int | Stage duration, in seconds; the interval is `[startTimestamp, startTimestamp + duration)` |
+| type | 32-bit int | Stage type, as defined below |
+
+Stage `duration` uses seconds, while daily and segment summary durations use minutes. `startTime` and `endTime` are local time strings without a time zone offset; `startTimestamp` is a Unix timestamp.
+
+| type | Stage |
+| :--- | :--- |
+| 0 | Awake |
+| 1 | Light sleep |
+| 2 | Deep sleep |
+| 3 | Rapid eye movement (REM) |
+| 4 | Device removed |
+| 5 | Activity |
+| 6 | Fuzzy stage |
+
+Keep the original meaning of types `4`–`6` and handle them separately in charts, rather than mapping them directly to light sleep, deep sleep, or REM.
 
 Return result example:
 
+This synthetic example uses UTC+08:00 for all local time strings. The first day includes main sleep and two naps; the second nap has valid REM statistics of `0`. The second day has only a nap, with all eight stage statistics and the stage breakdown unavailable, so the statistics are omitted and `stages` is empty.
+
 ```json
 {
-    "data":{
-        "dailyList":[
-            {
-                "happenDay":20200615,
-                "sleepStartTime":"2020-06-14 22:00:01",
-                "sleepEndTime":"2020-06-15 08:00:01",
-                "calorie":9553,
-                "step":52,
-                "rhr":56,
-                "hrvList":[
-                    {
-                        "hrv":25,
-                        "hr":60,
-                        "timestamp":1592098222
-                    },
-                    {
-                        "hrv":30,
-                        "timestamp":1592101822
-                    }
-                ],
-                  "ppgHrv": 50,
-                  "sleepAvgHr": 70
-            },
-            {
-                "happenDay":20200616,
-                "sleepStartTime":"2020-06-15 22:00:01",
-                "sleepEndTime":"2020-06-18 08:00:01",
-                "calorie":9553,
-                "step":52,
-                "rhr":56,
-                "hrvList":[
-                    {
-                        "hrv":21,
-                        "hr":68,
-                        "timestamp":1592247630
-                    }
-                ],
-                  "ppgHrv": 51,
-                  "sleepAvgHr": 76
-            }
+  "data": {
+    "dailyList": [
+      {
+        "happenDay": 20261103,
+        "sleepStartTime": "2026-11-02 22:00:00",
+        "sleepEndTime": "2026-11-03 06:00:00",
+        "calorie": 9553,
+        "step": 5200,
+        "rhr": 56,
+        "hrvList": [
+          {
+            "hrv": 25,
+            "hr": 60,
+            "timestamp": 1793628000
+          }
+        ],
+        "ppgHrv": 50,
+        "sleepAvgHr": 60,
+        "sleepDuration": 512,
+        "mainSleep": {
+          "startTime": "2026-11-02 22:00:00",
+          "endTime": "2026-11-03 06:00:00",
+          "sleepDuration": 456,
+          "awakeTime": 24,
+          "deepTime": 96,
+          "lightTime": 240,
+          "remTime": 120,
+          "awakeRatio": 5,
+          "deepRatio": 20,
+          "lightRatio": 50,
+          "remRatio": 25,
+          "stages": [
+            {"startTimestamp": 1793628000, "duration": 3600, "type": 1},
+            {"startTimestamp": 1793631600, "duration": 5760, "type": 2},
+            {"startTimestamp": 1793637360, "duration": 5400, "type": 1},
+            {"startTimestamp": 1793642760, "duration": 3600, "type": 3},
+            {"startTimestamp": 1793646360, "duration": 1440, "type": 0},
+            {"startTimestamp": 1793647800, "duration": 5400, "type": 1},
+            {"startTimestamp": 1793653200, "duration": 3600, "type": 3}
+          ]
+        },
+        "napList": [
+          {
+            "startTime": "2026-11-03 13:00:00",
+            "endTime": "2026-11-03 13:40:00",
+            "sleepDuration": 36,
+            "awakeTime": 4,
+            "deepTime": 8,
+            "lightTime": 20,
+            "remTime": 8,
+            "awakeRatio": 10,
+            "deepRatio": 20,
+            "lightRatio": 50,
+            "remRatio": 20,
+            "stages": [
+              {"startTimestamp": 1793682000, "duration": 600, "type": 1},
+              {"startTimestamp": 1793682600, "duration": 480, "type": 2},
+              {"startTimestamp": 1793683080, "duration": 600, "type": 1},
+              {"startTimestamp": 1793683680, "duration": 480, "type": 3},
+              {"startTimestamp": 1793684160, "duration": 240, "type": 0}
+            ]
+          },
+          {
+            "startTime": "2026-11-03 17:00:00",
+            "endTime": "2026-11-03 17:20:00",
+            "sleepDuration": 20,
+            "awakeTime": 0,
+            "deepTime": 0,
+            "lightTime": 20,
+            "remTime": 0,
+            "awakeRatio": 0,
+            "deepRatio": 0,
+            "lightRatio": 100,
+            "remRatio": 0,
+            "stages": [
+              {"startTimestamp": 1793696400, "duration": 1200, "type": 1}
+            ]
+          }
         ]
-    },
-    "message":"OK",
-    "result":"0000"
+      },
+      {
+        "happenDay": 20261104,
+        "calorie": 9553,
+        "step": 6100,
+        "rhr": 56,
+        "sleepDuration": 25,
+        "napList": [
+          {
+            "startTime": "2026-11-04 13:10:00",
+            "endTime": "2026-11-04 13:40:00",
+            "sleepDuration": 25,
+            "stages": []
+          }
+        ]
+      }
+    ]
+  },
+  "message": "OK",
+  "result": "0000"
 }
 ```
 
@@ -1086,6 +1199,7 @@ See return result for a proper call:
 3. After receiving the push request, the third-party platform must verify the `client` and `secret`.
 4. After receiving the push request, the third-party platform must verify the signature information: `signature`, `nonce`, and `timestamp`.
 5. COROS pushes each user's daily data from the most recent three days.
+6. Only platforms with sleep detail permission receive the new `sleepDuration`, `mainSleep`, and `napList` fields. Existing daily fields retain their current behavior.
 
 <a id="section-5-5-2"></a>
 
@@ -1129,6 +1243,11 @@ HTTP request method: POST
 | --- hr | 32-bit int | Average heart rate |  |
 | -- ppgHrv | 32-bit int | Average HRV assessment value | Overnight HRV |
 | -- sleepAvgHr | 32-bit int | Average heart rate during sleep |  |
+| -- sleepDuration | 32-bit int | Total effective sleep duration for the main sleep and all naps that day, excluding awake time | Minutes; requires sleep detail permission |
+| -- mainSleep | Object | Main sleep details | Optional; see [Sleep details](#sleep-details) for the structure |
+| -- napList | List | Details for each nap | See [Sleep details](#sleep-details) for the element structure |
+
+Sleep details use the same structure, units, and missing-value rules as [Section 4.3 Sleep details](#sleep-details). The following push body contains the same sleep data as the query example. All example local times use UTC+08:00.
 
 ##### Example of Pushed Data
 
@@ -1136,67 +1255,100 @@ HTTP request method: POST
 {
   "batchDailyList": [
     {
-      "openId": "{open_id_2}",
+      "openId": "{open_id}",
       "dailyList": [
         {
-          "happenDay": 20200615,
-          "sleepStartTime": "2020-06-14 22:00:01",
-          "sleepEndTime": "2020-06-15 08:00:01",
+          "happenDay": 20261103,
+          "sleepStartTime": "2026-11-02 22:00:00",
+          "sleepEndTime": "2026-11-03 06:00:00",
           "calorie": 9553,
-          "step": 52,
+          "step": 5200,
           "rhr": 56,
           "hrvList": [
             {
               "hrv": 25,
               "hr": 60,
-              "timestamp": 1592098222
+              "timestamp": 1793628000
+            }
+          ],
+          "ppgHrv": 50,
+          "sleepAvgHr": 60,
+          "sleepDuration": 512,
+          "mainSleep": {
+            "startTime": "2026-11-02 22:00:00",
+            "endTime": "2026-11-03 06:00:00",
+            "sleepDuration": 456,
+            "awakeTime": 24,
+            "deepTime": 96,
+            "lightTime": 240,
+            "remTime": 120,
+            "awakeRatio": 5,
+            "deepRatio": 20,
+            "lightRatio": 50,
+            "remRatio": 25,
+            "stages": [
+              {"startTimestamp": 1793628000, "duration": 3600, "type": 1},
+              {"startTimestamp": 1793631600, "duration": 5760, "type": 2},
+              {"startTimestamp": 1793637360, "duration": 5400, "type": 1},
+              {"startTimestamp": 1793642760, "duration": 3600, "type": 3},
+              {"startTimestamp": 1793646360, "duration": 1440, "type": 0},
+              {"startTimestamp": 1793647800, "duration": 5400, "type": 1},
+              {"startTimestamp": 1793653200, "duration": 3600, "type": 3}
+            ]
+          },
+          "napList": [
+            {
+              "startTime": "2026-11-03 13:00:00",
+              "endTime": "2026-11-03 13:40:00",
+              "sleepDuration": 36,
+              "awakeTime": 4,
+              "deepTime": 8,
+              "lightTime": 20,
+              "remTime": 8,
+              "awakeRatio": 10,
+              "deepRatio": 20,
+              "lightRatio": 50,
+              "remRatio": 20,
+              "stages": [
+                {"startTimestamp": 1793682000, "duration": 600, "type": 1},
+                {"startTimestamp": 1793682600, "duration": 480, "type": 2},
+                {"startTimestamp": 1793683080, "duration": 600, "type": 1},
+                {"startTimestamp": 1793683680, "duration": 480, "type": 3},
+                {"startTimestamp": 1793684160, "duration": 240, "type": 0}
+              ]
             },
             {
-              "hrv": 30,
-              "timestamp": 1592101822
+              "startTime": "2026-11-03 17:00:00",
+              "endTime": "2026-11-03 17:20:00",
+              "sleepDuration": 20,
+              "awakeTime": 0,
+              "deepTime": 0,
+              "lightTime": 20,
+              "remTime": 0,
+              "awakeRatio": 0,
+              "deepRatio": 0,
+              "lightRatio": 100,
+              "remRatio": 0,
+              "stages": [
+                {"startTimestamp": 1793696400, "duration": 1200, "type": 1}
+              ]
             }
-          ],
-          "ppgHrv": 50,
-          "sleepAvgHr": 70
+          ]
         },
         {
-          "happenDay": 20200616,
-          "sleepStartTime": "2020-06-15 22:00:01",
-          "sleepEndTime": "2020-06-18 08:00:01",
+          "happenDay": 20261104,
           "calorie": 9553,
-          "step": 52,
+          "step": 6100,
           "rhr": 56,
-          "hrvList": [
+          "sleepDuration": 25,
+          "napList": [
             {
-              "hrv": 21,
-              "hr": 68,
-              "timestamp": 1592247630
+              "startTime": "2026-11-04 13:10:00",
+              "endTime": "2026-11-04 13:40:00",
+              "sleepDuration": 25,
+              "stages": []
             }
-          ],
-          "ppgHrv": 50,
-          "sleepAvgHr": 76
-        }
-      ]
-    },
-    {
-      "openId": "{open_id_3}",
-      "dailyList": [
-        {
-          "happenDay": 20200616,
-          "sleepStartTime": "2020-06-15 22:00:01",
-          "sleepEndTime": "2020-06-18 08:00:01",
-          "calorie": 9553,
-          "step": 52,
-          "rhr": 56,
-          "hrvList": [
-            {
-              "hrv": 21,
-              "hr": 68,
-              "timestamp": 1592247630
-            }
-          ],
-          "ppgHrv": 50,
-          "sleepAvgHr": 76
+          ]
         }
       ]
     }
