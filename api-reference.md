@@ -1,6 +1,6 @@
 # COROS API Reference V2.1.1
 
-Document version: V2.1.1 · Documentation update: 2026-11-05
+Document version: V2.1.1 · Documentation update: 2026-11-30
 
 [Documentation home](README.md) · [简体中文](api-reference.zh-CN.md)
 
@@ -123,6 +123,7 @@ Entries below are ordered by their recorded dates. Historical version numbers an
 | V2.1.1 | 2026-05-23 | A |  | Added Section 6.3: Receiving Training Workouts from the Third-Party Platform |
 | V2.1.1 (documentation) | 2026-10-26 | M | | Corrected examples, links and language differences; added quick start, download guidance and FAQ. No API behavior changes. |
 | V2.1.1 (documentation) | 2026-11-05 | A | | Documented sleep detail fields in daily queries and pushes, platform permission, units, missing values, and examples. |
+| V2.1.1 (documentation) | 2026-11-30 | M | | Clarified activity list speed types, conversions and examples, and ppgHrv selection for Overnight HRV in daily queries and pushes. No API behavior changes. |
 
 （A-add，M-modify，D-delete）
 
@@ -579,7 +580,9 @@ Example:
 | - deviceName | String | Device name |  |
 | - distance | Floating point | Distance | Unit: meter |
 | - calorie | Floating point | Calories | Unit: calorie |
-| - avgSpeed | signed 32 int type | Average pace | Unit: second/km |
+| - avgSpeed | signed 32 int type | Compatibility field: average speed or pace | Units depend on the activity type; do not always interpret this as seconds/km. New integrations should use speedValue with speedType; see [Speed and pace](#speed-fields) |
+| - speedValue | signed 32 int type | Average speed or pace value | Interpret together with speedType; see [Speed and pace](#speed-fields) for conversion |
+| - speedType | signed 32 int type | Unit type for speedValue | 0: unknown; 1: km/h × 100; 2: nautical miles/h × 100; 3: seconds/km; 4: seconds/100 m; 5: seconds/500 m |
 | - avgFrequency | signed 32 int type | Average cadence | Unit: step/min |
 | - step | signed 32 int type | Total steps |  |
 | - startTime | signed 32 int type | Workout start timestamp | Count to second |
@@ -667,6 +670,35 @@ Return result example
 }
 ```
 
+<a id="speed-fields"></a>
+
+#### Speed and pace
+
+Prefer `speedValue` together with `speedType` from the same activity record. `avgSpeed` is a compatibility field: its name does not mean that its unit is always seconds/km, and it must not be assumed to equal `speedValue` for every activity type.
+
+| speedType | Meaning | Conversion and example |
+| --- | --- | --- |
+| 0 | Unknown or unspecified | Do not infer a unit or display a definite speed or pace |
+| 1 | km/h × 100 | Divide speedValue by 100; 1821 means 18.21 km/h |
+| 2 | Nautical miles/h × 100 | Divide speedValue by 100; 1234 means 12.34 nautical miles/h (knots) |
+| 3 | Seconds/km | Do not divide by 100; 300 means 5 min 00 sec/km |
+| 4 | Seconds/100 m, used for swimming | Do not divide by 100; 120 means 2 min 00 sec/100 m |
+| 5 | Seconds/500 m, used for rowing | Do not divide by 100; 120 means 2 min 00 sec/500 m |
+
+For example, the cycling record below has an average speed of **18.21 km/h**, not 1821 seconds/km. Only the relevant fields are shown:
+
+```json
+{
+  "mode": 9,
+  "subMode": 1,
+  "avgSpeed": 1821,
+  "speedType": 1,
+  "speedValue": 1821
+}
+```
+
+If speedValue or speedType is missing or null, or the type is unknown, the receiving application should treat speed/pace as unavailable rather than defaulting to seconds/km.
+
 <a id="section-4-3"></a>
 
 ### 4.3 Obtaining Daily Data(by specific date range)
@@ -714,15 +746,25 @@ Example:
 | -- calorie | float | Total calories | Unit: calorie |
 | -- step | 32 int type | Total steps |  |
 | -- rhr | 32 int type | Resting heart rate | If the user does not have a resting heart rate, this data is not returned |
-| -- hrvList | List | HRV data list |  |
+| -- hrvList | List | Existing HRV measurement records | Not Overnight HRV; do not use as a replacement for ppgHrv. See [HRV field selection](#hrv-fields) |
 | --- hrv | 32 int type | HRV value |  |
 | --- timestamp | 32 int type | HRV timestamp |  |
 | --- hr | 32 int type | Mean heart rate |  |
-| -- ppgHrv | 32 int type | Overnight HRV |  |
+| -- ppgHrv | 32-bit int | Overnight HRV: average sleep HRV in milliseconds (ms) | Use this field for current Overnight HRV integrations. May be omitted or null when no valid data is available; see [HRV field selection](#hrv-fields) |
 | -- sleepAvgHr | 32 int type | Mean sleep heart rate |  |
 | -- sleepDuration | 32-bit int | Total effective sleep duration for the main sleep and all naps that day, excluding awake time | Minutes; requires sleep detail permission |
 | -- mainSleep | Object | Main sleep details | Optional; see [Sleep details](#sleep-details) for the structure |
 | -- napList | List | Details for each nap | See [Sleep details](#sleep-details) for the element structure |
+
+<a id="hrv-fields"></a>
+
+##### HRV field selection
+
+- **Current third-party integrations should read `ppgHrv` for Overnight HRV**. It represents the average sleep HRV for the corresponding day, in milliseconds (ms).
+- `hrvList` contains existing, separate HRV measurement records with `hrv`, `timestamp` and `hr`; it is not Overnight HRV data. Field names are case-sensitive: use `hrvList`, not `HrvList`.
+- These fields come from different data sources, need not be present together, and are not interchangeable. Do not average hrvList to replace ppgHrv.
+- ppgHrv is populated only when a valid average sleep HRV greater than 0 is available. An omitted or null value means this response does not provide usable Overnight HRV; display “No data” rather than inserting 0 or falling back to hrvList.
+- These rules apply to both daily queries and [daily data pushes](#section-5-5). If `ppgHrv: 50` and `hrvList[0].hrv: 21` are both present, use 50 ms for Overnight HRV.
 
 <a id="sleep-details"></a>
 
@@ -1237,11 +1279,11 @@ HTTP request method: POST
 | -- calorie | Floating point | Calories | Unit: kcal |
 | -- step | 32-bit int | Total steps |  |
 | -- rhr | 32-bit int | User's resting heart rate | Omitted when no resting heart rate is available |
-| -- hrvList | List | Raw HRV values for the user on that day |  |
+| -- hrvList | List | Existing HRV measurement records | Not Overnight HRV; do not use as a replacement for ppgHrv. See [HRV field selection](#hrv-fields) |
 | --- hrv | 32-bit int | Raw HRV value |  |
 | --- timestamp | 32-bit int | Timestamp when the HRV value was generated |  |
 | --- hr | 32-bit int | Average heart rate |  |
-| -- ppgHrv | 32-bit int | Average HRV assessment value | Overnight HRV |
+| -- ppgHrv | 32-bit int | Overnight HRV: average sleep HRV in milliseconds (ms) | Use this field for current Overnight HRV integrations. May be omitted or null when no valid data is available; see [HRV field selection](#hrv-fields) |
 | -- sleepAvgHr | 32-bit int | Average heart rate during sleep |  |
 | -- sleepDuration | 32-bit int | Total effective sleep duration for the main sleep and all naps that day, excluding awake time | Minutes; requires sleep detail permission |
 | -- mainSleep | Object | Main sleep details | Optional; see [Sleep details](#sleep-details) for the structure |

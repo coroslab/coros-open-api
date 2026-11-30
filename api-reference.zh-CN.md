@@ -1,6 +1,6 @@
 # COROS开放平台接口文档 V2.1.1
 
-文档版本：V2.1.1 · 文档整理日期：2026-11-05
+文档版本：V2.1.1 · 文档整理日期：2026-11-30
 
 [文档首页](README.zh.md) · [English](api-reference.md)
 
@@ -123,6 +123,7 @@ accessToken 默认有效期为 30 天，可按[刷新授权](#section-3-3)延长
 | V2.1.1 | 2026年05月23日 | A |  | 新增：6.3 接收第三方平台的训练课程 |
 | V2.1.1（文档整理） | 2026年10月26日 | M | | 修复示例、链接与中英文差异，补充快速开始、下载说明及常见问题；不涉及接口行为变更 |
 | V2.1.1（文档补充） | 2026年11月05日 | A | | 补充日常查询及推送的睡眠详情字段、平台权限、单位、缺失值规则和示例 |
+| V2.1.1（文档补充） | 2026年11月30日 | M | | 补充运动列表速度类型、换算方式和示例，明确日常查询及推送的夜间 HRV 读取 ppgHrv；不涉及接口行为变更 |
 
 （A-添加，M-修改，D-删除）
 
@@ -531,7 +532,9 @@ curl --location --request GET 'https://open.coros.com/coros/bindState?token={acc
 | - deviceName | String | 设备名称 |  |
 | - distance | 浮点数 | 距离 | 单位：米 |
 | - calorie | 浮点数 | 卡路里 | 单位：小卡 |
-| - avgSpeed | signed 32位 int | 平均配速 | 单位：秒/千米 |
+| - avgSpeed | signed 32位 int | 兼容字段：平均速度或平均配速 | 单位随运动类型变化，不可统一按秒/千米解读；新接入建议使用 speedValue 和 speedType，见[速度与配速说明](#speed-fields) |
+| - speedValue | signed 32位 int | 平均速度或平均配速数值 | 与 speedType 配合使用；换算方式见[速度与配速说明](#speed-fields) |
+| - speedType | signed 32位 int | speedValue 的单位类型 | 0：未知；1：公里/小时 × 100；2：海里/小时 × 100；3：秒/公里；4：秒/100米；5：秒/500米 |
 | - avgFrequency | signed 32位 int | 平均步频 | 单位：步/分钟 |
 | - step | signed 32位 int | 总步数 |  |
 | - startTime | signed 32位 int | 运动开始时间戳 | 精确到秒 |
@@ -618,6 +621,35 @@ curl --location --request GET 'https://open.coros.com/coros/bindState?token={acc
 }
 ```
 
+<a id="speed-fields"></a>
+
+#### 速度与配速说明
+
+优先读取同一条运动记录的 `speedValue` 和 `speedType`。`avgSpeed` 是兼容字段，不能仅根据名称将其解释为“秒/千米”，也不要假定它在所有运动类型中都与 `speedValue` 相同。
+
+| speedType | 含义 | 换算与示例 |
+| --- | --- | --- |
+| 0 | 未知或未指定 | 不猜测单位，不展示为确定的速度或配速 |
+| 1 | 公里/小时 × 100 | speedValue ÷ 100；1821 表示 18.21 公里/小时 |
+| 2 | 海里/小时 × 100 | speedValue ÷ 100；1234 表示 12.34 海里/小时（节） |
+| 3 | 秒/公里 | 不除以 100；300 表示 5 分 00 秒/公里 |
+| 4 | 秒/100米，游泳使用 | 不除以 100；120 表示 2 分 00 秒/100米 |
+| 5 | 秒/500米，划船使用 | 不除以 100；120 表示 2 分 00 秒/500米 |
+
+例如，以下骑行记录的平均速度为 **18.21 公里/小时**，不是 1821 秒/公里。示例仅展示相关字段：
+
+```json
+{
+  "mode": 9,
+  "subMode": 1,
+  "avgSpeed": 1821,
+  "speedType": 1,
+  "speedValue": 1821
+}
+```
+
+如果 `speedValue` 或 `speedType` 缺失、为空，或类型未知，接收方应将速度/配速标为不可用，不应默认按秒/公里换算。
+
 <a id="section-4-3"></a>
 
 ### 4.3 获取用户日常数据
@@ -657,15 +689,25 @@ curl --location --request GET 'https://open.coros.com/coros/bindState?token={acc
 | -- calorie | 浮点数 | 卡路里 | 单位：小卡 |
 | -- step | 32位 int | 总步数 |  |
 | -- rhr | 32位int | 用户静息心率 | 如果用户没有静息心率，就不返回该信息 |
-| -- hrvList | 列表 | 用户带当天hrv原始值 |  |
+| -- hrvList | 列表 | 原有 HRV 测量记录列表 | 非夜间 HRV；不能用于替代 ppgHrv，见[HRV 取值说明](#hrv-fields) |
 | --- hrv | 32位int | hrv原始值 |  |
 | --- timestamp | 32位int | 产生hrv的时间戳 |  |
 | --- hr | 32位int | 平均心率 |  |
-| -- ppgHrv | 32位int | hrv评估平均值 | Overnight HRV |
+| -- ppgHrv | 32位int | 夜间 HRV（Overnight HRV），睡眠 HRV 平均值，单位：毫秒（ms） | 当前第三方获取夜间 HRV 应读取此字段；无有效数据时可能省略或为空，见[HRV 取值说明](#hrv-fields) |
 | -- sleepAvgHr | 32位int | 睡眠平均心率 |  |
 | -- sleepDuration | 32位 int | 当天主睡眠和全部小睡的有效睡眠总时长，不含清醒 | 单位：分钟；需开通睡眠详情权限 |
 | -- mainSleep | Object | 主睡眠详情 | 可选；结构见[睡眠详情](#sleep-details) |
 | -- napList | List | 每一段小睡的详情 | 元素结构见[睡眠详情](#sleep-details) |
+
+<a id="hrv-fields"></a>
+
+#### HRV 取值说明
+
+- **当前第三方接入应使用 `ppgHrv` 获取夜间 HRV（Overnight HRV）**。它是当天对应的睡眠 HRV 平均值，单位为毫秒（ms）。
+- `hrvList` 是原有的独立 HRV 测量记录列表，包含 `hrv`、`timestamp` 和 `hr`，并非夜间 HRV 数据。字段名区分大小写，正确名称为 `hrvList`，不是 `HrvList`。
+- 两个字段分别来自不同的数据，不保证同时存在，也不能互相替代。不要对 `hrvList` 求平均来代替 `ppgHrv`。
+- 仅有有效且大于 0 的睡眠 HRV 平均值时才提供 `ppgHrv`；未返回或为空表示本次响应未提供可用的夜间 HRV，接收方应显示“暂无数据”，不要补 0 或回退读取 `hrvList`。
+- 以上规则同时适用于本节日常数据查询和[日常数据推送](#section-5-5)。例如 `ppgHrv: 50`、`hrvList[0].hrv: 21` 同时存在时，夜间 HRV 应取 50 毫秒。
 
 <a id="sleep-details"></a>
 
@@ -1171,11 +1213,11 @@ http请求方式: POST
 | -- calorie | 浮点数 | 卡路里 | 单位：小卡 |
 | -- step | 32位 int | 总步数 |  |
 | -- rhr | 32位int | 用户静息心率 | 如果用户没有静息心率，就不返回该信息 |
-| -- hrvList | 列表 | 用户带当天hrv原始值 |  |
+| -- hrvList | 列表 | 原有 HRV 测量记录列表 | 非夜间 HRV；不能用于替代 ppgHrv，见[HRV 取值说明](#hrv-fields) |
 | --- hrv | 32位int | hrv原始值 |  |
 | --- timestamp | 32位int | 产生hrv的时间戳 |  |
 | --- hr | 32位int | 平均心率 |  |
-| -- ppgHrv | 32位int | hrv评估平均值 | Overnight HRV |
+| -- ppgHrv | 32位int | 夜间 HRV（Overnight HRV），睡眠 HRV 平均值，单位：毫秒（ms） | 当前第三方获取夜间 HRV 应读取此字段；无有效数据时可能省略或为空，见[HRV 取值说明](#hrv-fields) |
 | -- sleepAvgHr | 32位int | 睡眠平均心率 |  |
 | -- sleepDuration | 32位 int | 当天主睡眠和全部小睡的有效睡眠总时长，不含清醒 | 单位：分钟；需开通睡眠详情权限 |
 | -- mainSleep | Object | 主睡眠详情 | 可选；结构见[睡眠详情](#sleep-details) |
